@@ -12,28 +12,34 @@ export async function recommend(req, res, next) {
     if (!query) return res.status(400).json({ message: "query is required" });
     if (!process.env.GEMINI_API_KEY) return res.status(500).json({ message: "AI is not configured" });
 
-    // Lightweight catalog (id, name, category, price only) — keeps the prompt small and cheap.
+    // Lightweight catalog of approved products — keeps the prompt small and cheap.
     const products = await getDb()
       .collection("product")
       .find({ status: "approved" })
-      .project({ name: 1, category: 1, price: 1, description: 1, fileType: 1 })
+      .project({ name: 1, category: 1, price: 1, discountPercent: 1, tags: 1, description: 1, thumbnail: 1 })
       .limit(60)
       .toArray();
 
-    if (!products.length) return res.json({ productIds: [] });
+    if (!products.length) return res.json({ productIds: [], products: [], reasons: {} });
 
     const catalog = products
-      .map((p) => `${String(p._id)} | ${p.name} | ${p.category} | $${p.price}`)
+      .map((p) => {
+        const desc = String(p.description || "").slice(0, 80);
+        const tags = Array.isArray(p.tags) ? p.tags.join(", ") : "";
+        return `${String(p._id)} | ${p.name} | ${p.category} | $${p.price} | tags: ${tags} | ${desc}`;
+      })
       .join("\n");
 
     const prompt = `You are a product recommender for PixelMart, a digital product marketplace.
 User query: "${query}"
 
 Choose at most 4 products from this catalog that best match the query.
-Only reply with a JSON array of product ids, for example: ["id1","id2"]
+Only reply with a JSON array of objects with an "id" and a short "reason" (one helpful sentence
+explaining why this product fits the query), for example:
+[{"id":"id1","reason":"Matches your request because ..."}]
 If nothing matches, reply with [].
 
-Catalog (id | name | category | price):
+Catalog (id | name | category | price | tags | short description):
 ${catalog}`;
 
     // Gemini REST call — no SDK needed, just fetch.
@@ -56,21 +62,35 @@ ${catalog}`;
 
     // The model sometimes wraps the array in prose/markdown — pull the [...] part out.
     const match = text.match(/\[[\s\S]*\]/);
-    let productIds = [];
+    let picks = [];
     if (match) {
       try {
-        productIds = JSON.parse(match[0]);
+        picks = JSON.parse(match[0]);
       } catch {
-        productIds = [];
+        picks = [];
       }
     }
+    // Normalise: accept both ["id1"] and [{"id":"id1","reason":"..."}] shapes.
+    picks = picks
+      .map((item) =>
+        typeof item === "string"
+          ? { id: item, reason: "" }
+          : { id: String(item?.id || ""), reason: String(item?.reason || "").slice(0, 200) }
+      )
+      .filter((item) => item.id)
+      .slice(0, 4);
 
     // Only return ids that really exist in our approved catalog (never trust the model).
     const validIds = new Set(products.map((p) => String(p._id)));
-    productIds = productIds.filter((id) => validIds.has(String(id))).slice(0, 4);
+    picks = picks.filter((item) => validIds.has(item.id));
 
-    const recommended = products.filter((p) => productIds.includes(String(p._id))).map(toProductDTO);
-    res.json({ productIds, products: recommended });
+    const recommended = picks
+      .map((item) => {
+        const doc = products.find((p) => String(p._id) === item.id);
+        return { ...toProductDTO(doc), reason: item.reason };
+      });
+
+    res.json({ products: recommended, reasons: Object.fromEntries(recommended.map((p) => [p.id, p.reason])) });
   } catch (err) {
     next(err);
   }

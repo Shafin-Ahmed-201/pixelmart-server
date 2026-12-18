@@ -4,7 +4,7 @@ import { getDb } from "../config/db.js";
 
 const applications = () => getDb().collection("sellerApplication");
 
-function toDTO(doc) {
+export function toDTO(doc) {
   if (!doc) return null;
   const { _id, ...rest } = doc;
   return { ...rest, id: String(_id) };
