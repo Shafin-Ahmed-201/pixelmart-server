@@ -29,7 +29,8 @@ export async function homeData(req, res, next) {
         {
           $lookup: {
             from: "user",
-            let: { sid: "$sellerId" },
+            // After $group the seller id lives in `_id`, not `sellerId`.
+            let: { sid: "$_id" },
             pipeline: [
               { $match: { $expr: { $eq: [{ $toString: "$_id" }, "$$sid"] } } },
               { $project: { name: 1, image: 1 } },
@@ -53,7 +54,7 @@ export async function homeData(req, res, next) {
     const buyerMap = Object.fromEntries(buyers.map((b) => [String(b._id), b]));
 
     const reviews = recentReviews.map((r) => ({
-      ...productModel.toReviewDTO(r),
+      ...reviewModel.toReviewDTO(r),
       buyerName: buyerMap[r.buyerId]?.name || "PixelMart user",
       buyerImage: buyerMap[r.buyerId]?.image || "",
     }));

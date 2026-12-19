@@ -143,7 +143,8 @@ export async function listCreators(req, res, next) {
         {
           $lookup: {
             from: "user",
-            let: { sid: "$sellerId" },
+            // After $group the seller id lives in `_id`, not `sellerId`.
+            let: { sid: "$_id" },
             pipeline: [
               { $match: { $expr: { $eq: [{ $toString: "$_id" }, "$$sid"] } } },
               { $project: { name: 1, image: 1 } },
