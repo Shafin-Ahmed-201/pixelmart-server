@@ -1,4 +1,5 @@
 // productController.js — public catalog + seller/admin product management.
+import { ObjectId } from "mongodb";
 import * as productModel from "../models/product.model.js";
 import { getDb } from "../config/db.js";
 
@@ -172,6 +173,15 @@ export async function listCreators(req, res, next) {
   }
 }
 
+// Display name of the seller — used by the cart and product page.
+// sellerId is stored as a string while user._id is an ObjectId, so match them as strings.
+async function getSellerName(sellerId) {
+  if (!sellerId) return "";
+  const query = ObjectId.isValid(sellerId) ? { _id: new ObjectId(sellerId) } : { _id: sellerId };
+  const seller = await getDb().collection("user").findOne(query, { projection: { name: 1 } });
+  return seller?.name || "";
+}
+
 // GET /api/products/:id — public for approved; seller/admin can also see their own/pending.
 export async function getProduct(req, res, next) {
   try {
@@ -183,7 +193,9 @@ export async function getProduct(req, res, next) {
     if (product.status !== "approved" && !isOwner && !isStaff) {
       return res.status(404).json({ message: "Product not found" });
     }
-    res.json({ product: productModel.toProductDTO(product) });
+
+    const dto = { ...productModel.toProductDTO(product), sellerName: await getSellerName(product.sellerId) };
+    res.json({ product: dto });
   } catch (err) {
     next(err);
   }
