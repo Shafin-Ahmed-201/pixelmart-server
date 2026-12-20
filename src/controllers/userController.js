@@ -23,6 +23,8 @@ export async function updateMe(req, res, next) {
     if (req.body.name !== undefined) patch.name = req.body.name;
     if (req.body.image !== undefined) patch.image = req.body.image;
     if (req.body.bio !== undefined) patch.bio = req.body.bio;
+    if (req.body.phone !== undefined) patch.phone = req.body.phone;
+    if (req.body.area !== undefined) patch.area = req.body.area;
     if (req.body.socialLinks !== undefined) patch.socialLinks = req.body.socialLinks;
 
     const updated = await userModel.updateProfile(req.user.id, patch);

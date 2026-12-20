@@ -23,7 +23,7 @@ export function findByEmail(email) {
 
 // Only these fields can be written from user-facing controllers.
 export function updateProfile(id, patch) {
-  const allowed = ["name", "image", "bio", "socialLinks"];
+  const allowed = ["name", "image", "bio", "phone", "area", "socialLinks"];
   const $set = {};
   for (const key of allowed) if (patch[key] !== undefined) $set[key] = patch[key];
   if (!Object.keys($set).length) return Promise.resolve(null);
