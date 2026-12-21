@@ -19,15 +19,26 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 // CORS: allow the deployed Next.js client (plus localhost during development).
+const localDevOrigin = "http://localhost:3000";
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      const allowed = (process.env.CLIENT_URL || "http://localhost:3000").split(",");
+      // CLIENT_URL may hold several origins separated by commas, e.g.
+      // CLIENT_URL="https://my-app.vercel.app"
+      const configured = (process.env.CLIENT_URL || "")
+        .split(",")
+        .map((url) => url.trim())
+        .filter(Boolean);
+      const allowed = [...configured, localDevOrigin];
       // No origin = server-to-server or curl — allow it.
       if (!origin || allowed.includes(origin)) return callback(null, true);
       callback(new Error("Not allowed by CORS"));
     },
     credentials: true, // Better Auth sessions travel in cookies
+    // The browser preflights any request carrying these headers — they must
+    // be explicitly allowed or the request never reaches Express.
+    allowedHeaders: ["Authorization", "Content-Type"],
   })
 );
 

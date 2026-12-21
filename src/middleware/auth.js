@@ -1,6 +1,7 @@
 import { auth } from "../config/auth.js";
 
-// Builds a Headers object from the Express request so Better Auth can verify the session cookie.
+// Builds a Headers object from the Express request so Better Auth can verify
+// the session — from the cookie (localhost) or the Authorization header (production).
 function toHeaders(req) {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
@@ -10,11 +11,31 @@ function toHeaders(req) {
 }
 
 // Verifies the Better Auth session on every protected route.
+// Reads the session from either the cookie (localhost) or an
+// `Authorization: Bearer <session token>` header (production, cross-domain).
 // NEVER trust client-sent userId/role — everything comes from the verified session.
 export async function verifyToken(req, res, next) {
   try {
     const session = await auth.api.getSession({ headers: toHeaders(req) });
-    if (!session?.user) return res.status(401).json({ message: "Not authenticated" });
+    if (!session?.user) {
+      // TEMP debug log (cookie NAMES only — never values or secrets): shows in
+      // the Vercel logs whether the request arrived without credentials at all.
+      const cookieNames = (req.headers.cookie || "")
+        .split(";")
+        .map((part) => part.split("=")[0].trim())
+        .filter(Boolean);
+      const hasBearer = req.headers.authorization?.startsWith("Bearer ");
+      const reason =
+        cookieNames.length || hasBearer
+          ? "credentials arrived but were rejected — check the session is not expired and that BETTER_AUTH_SECRET + BETTER_AUTH_URL are identical in the web and api projects"
+          : "no session cookie or Authorization header reached the API";
+      console.warn(
+        `[auth] 401 ${req.method} ${req.originalUrl} - session cookie: ${
+          cookieNames.length ? cookieNames.join(", ") : "MISSING"
+        } | Authorization bearer: ${hasBearer ? "present" : "MISSING"} | ${reason}`
+      );
+      return res.status(401).json({ message: "Not authenticated" });
+    }
     // Blocked accounts lose access to all protected actions.
     if (session.user.status === "blocked") {
       return res.status(403).json({ message: "Your account has been blocked" });
