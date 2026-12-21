@@ -14,7 +14,6 @@ function toHeaders(req) {
 export async function verifyToken(req, res, next) {
   try {
     const session = await auth.api.getSession({ headers: toHeaders(req) });
-    console.log(session)
     if (!session?.user) return res.status(401).json({ message: "Not authenticated" });
     // Blocked accounts lose access to all protected actions.
     if (session.user.status === "blocked") {
