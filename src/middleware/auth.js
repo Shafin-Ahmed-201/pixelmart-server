@@ -18,22 +18,8 @@ export async function verifyToken(req, res, next) {
   try {
     const session = await auth.api.getSession({ headers: toHeaders(req) });
     if (!session?.user) {
-      // TEMP debug log (cookie NAMES only — never values or secrets): shows in
-      // the Vercel logs whether the request arrived without credentials at all.
-      const cookieNames = (req.headers.cookie || "")
-        .split(";")
-        .map((part) => part.split("=")[0].trim())
-        .filter(Boolean);
-      const hasBearer = req.headers.authorization?.startsWith("Bearer ");
-      const reason =
-        cookieNames.length || hasBearer
-          ? "credentials arrived but were rejected — check the session is not expired and that BETTER_AUTH_SECRET + BETTER_AUTH_URL are identical in the web and api projects"
-          : "no session cookie or Authorization header reached the API";
-      console.warn(
-        `[auth] 401 ${req.method} ${req.originalUrl} - session cookie: ${
-          cookieNames.length ? cookieNames.join(", ") : "MISSING"
-        } | Authorization bearer: ${hasBearer ? "present" : "MISSING"} | ${reason}`
-      );
+      // One-line diagnostic for the server logs (cookie names only, never values).
+      console.warn(`[auth] 401 ${req.method} ${req.originalUrl} - no valid session`);
       return res.status(401).json({ message: "Not authenticated" });
     }
     // Blocked accounts lose access to all protected actions.

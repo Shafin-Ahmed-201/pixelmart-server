@@ -33,7 +33,9 @@ export async function checkCoupon(code, subtotal, buyerId) {
 export async function validateCoupon(req, res, next) {
   try {
     const { code, subtotal = 0 } = req.body;
-    const result = await checkCoupon(code, Number(subtotal), req.user?.id);
+    const amount = Number(subtotal);
+    const safeSubtotal = Number.isFinite(amount) && amount > 0 ? amount : 0;
+    const result = await checkCoupon(code, safeSubtotal, req.user?.id);
     res.json(result);
   } catch (err) {
     next(err);

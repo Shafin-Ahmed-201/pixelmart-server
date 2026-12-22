@@ -20,11 +20,11 @@ export async function listMine(req, res, next) {
     const pageSize = Math.min(Number(limit) || 10, 50);
     const currentPage = Math.max(Number(page) || 1, 1);
     const query = { sellerId: req.user.id };
-    if (status) query.status = status;
+    if (status) query.status = String(status);
 
     const db = getDb();
     const [items, totalCount] = await Promise.all([
-      db.collection("product").find(query).sort({ createdAt: -1 })
+      db.collection("product").find(query, { projection: productModel.LIST_PROJECTION }).sort({ createdAt: -1 })
         .skip((currentPage - 1) * pageSize).limit(pageSize).toArray(),
       db.collection("product").countDocuments(query),
     ]);
@@ -46,11 +46,11 @@ export async function listAdmin(req, res, next) {
     const { status, page = 1, limit = 10 } = req.query;
     const pageSize = Math.min(Number(limit) || 10, 50);
     const currentPage = Math.max(Number(page) || 1, 1);
-    const query = status ? { status } : {};
+    const query = status ? { status: String(status) } : {};
 
     const db = getDb();
     const [items, totalCount] = await Promise.all([
-      db.collection("product").find(query).sort({ createdAt: -1 })
+      db.collection("product").find(query, { projection: productModel.LIST_PROJECTION }).sort({ createdAt: -1 })
         .skip((currentPage - 1) * pageSize).limit(pageSize).toArray(),
       db.collection("product").countDocuments(query),
     ]);
@@ -73,14 +73,14 @@ export async function listFeatured(req, res, next) {
     // Prefer explicitly featured approved products, fall back to newest so the section is never empty.
     let items = await db
       .collection("product")
-      .find({ status: "approved", featured: true })
+      .find({ status: "approved", featured: true }, { projection: productModel.LIST_PROJECTION })
       .sort({ createdAt: -1 })
       .limit(6)
       .toArray();
     if (items.length < 6) {
       const extra = await db
         .collection("product")
-        .find({ status: "approved", featured: { $ne: true } })
+        .find({ status: "approved", featured: { $ne: true } }, { projection: productModel.LIST_PROJECTION })
         .sort({ createdAt: -1 })
         .limit(6 - items.length)
         .toArray();
@@ -97,7 +97,7 @@ export async function listTrending(req, res, next) {
   try {
     const items = await getDb()
       .collection("product")
-      .find({ status: "approved" })
+      .find({ status: "approved" }, { projection: productModel.LIST_PROJECTION })
       .sort({ totalSales: -1, createdAt: -1 })
       .limit(8)
       .toArray();
@@ -112,7 +112,7 @@ export async function listRecent(req, res, next) {
   try {
     const items = await getDb()
       .collection("product")
-      .find({ status: "approved" })
+      .find({ status: "approved" }, { projection: productModel.LIST_PROJECTION })
       .sort({ createdAt: -1 })
       .limit(8)
       .toArray();
@@ -185,6 +185,7 @@ async function getSellerName(sellerId) {
 // GET /api/products/:id — public for approved; seller/admin can also see their own/pending.
 export async function getProduct(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid product id" });
     const product = await productModel.findById(req.params.id);
     if (!product) return res.status(404).json({ message: "Product not found" });
 
@@ -205,22 +206,36 @@ export async function getProduct(req, res, next) {
 export async function createProduct(req, res, next) {
   try {
     const { name, description, price, category, fileType, tags, previewUrl, fileKey, thumbnail, discountPercent } = req.body;
-    if (!name || !description || price === undefined || !category || !fileType) {
+
+    // Required text fields must be non-empty strings.
+    if (typeof name !== "string" || typeof description !== "string" || typeof category !== "string" || typeof fileType !== "string") {
+      return res.status(400).json({ message: "name, description, category and fileType must be strings" });
+    }
+    if (!name.trim() || !description.trim() || !category.trim() || !fileType.trim()) {
       return res.status(400).json({ message: "name, description, price, category and fileType are required" });
     }
-    if (Number(price) < 0) return res.status(400).json({ message: "Price cannot be negative" });
+
+    const unitPrice = Number(price);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      return res.status(400).json({ message: "price must be a non-negative number" });
+    }
+    const discount = discountPercent === undefined ? 0 : Number(discountPercent);
+    if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+      return res.status(400).json({ message: "discountPercent must be between 0 and 100" });
+    }
+
     // fileKey is only a storage identifier — the actual file stays private in storage.
     const doc = {
       name,
       description,
-      price: Number(price),
+      price: unitPrice,
       category,
       fileType,
-      tags: Array.isArray(tags) ? tags : [],
-      thumbnail: thumbnail || "",
-      previewUrl: previewUrl || "",
-      fileKey: fileKey || "",
-      discountPercent: Number(discountPercent) || 0,
+      tags: Array.isArray(tags) ? tags.filter((t) => typeof t === "string").slice(0, 20) : [],
+      thumbnail: typeof thumbnail === "string" ? thumbnail : "",
+      previewUrl: typeof previewUrl === "string" ? previewUrl : "",
+      fileKey: typeof fileKey === "string" ? fileKey : "",
+      discountPercent: discount,
       sellerId: req.user.id,
       status: "pending",
       rejectionReason: "",
@@ -241,6 +256,7 @@ export async function createProduct(req, res, next) {
 // PATCH /api/products/:id — owner edits their product; admin sets status (+ reason on reject).
 export async function updateProduct(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid product id" });
     const product = await productModel.findById(req.params.id);
     if (!product) return res.status(404).json({ message: "Product not found" });
 
@@ -249,9 +265,31 @@ export async function updateProduct(req, res, next) {
     if (!isAdmin && !isOwner) return res.status(403).json({ message: "Not your product" });
 
     const patch = {};
-    // Seller-editable fields.
-    const sellerFields = ["name", "description", "price", "category", "fileType", "tags", "previewUrl", "fileKey", "thumbnail", "discountPercent"];
-    for (const key of sellerFields) if (req.body[key] !== undefined) patch[key] = req.body[key];
+
+    // Seller-editable text fields — only plain strings are accepted.
+    const textFields = ["name", "description", "category", "fileType", "previewUrl", "fileKey", "thumbnail"];
+    for (const key of textFields) {
+      const value = req.body[key];
+      if (value === undefined) continue;
+      if (typeof value !== "string") return res.status(400).json({ message: `${key} must be a string` });
+      patch[key] = value;
+    }
+    if (req.body.tags !== undefined) {
+      if (!Array.isArray(req.body.tags)) return res.status(400).json({ message: "tags must be an array" });
+      patch.tags = req.body.tags.filter((t) => typeof t === "string").slice(0, 20);
+    }
+    if (req.body.price !== undefined) {
+      const price = Number(req.body.price);
+      if (!Number.isFinite(price) || price < 0) return res.status(400).json({ message: "price must be a non-negative number" });
+      patch.price = price;
+    }
+    if (req.body.discountPercent !== undefined) {
+      const discount = Number(req.body.discountPercent);
+      if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+        return res.status(400).json({ message: "discountPercent must be between 0 and 100" });
+      }
+      patch.discountPercent = discount;
+    }
 
     // Only the admin can approve/reject, and a rejection reason is mandatory.
     if (isAdmin && req.body.status !== undefined) {
@@ -262,10 +300,12 @@ export async function updateProduct(req, res, next) {
         return res.status(400).json({ message: "A rejection reason is required" });
       }
       patch.status = req.body.status;
-      patch.rejectionReason = req.body.status === "rejected" ? req.body.rejectionReason : "";
+      patch.rejectionReason = req.body.status === "rejected" ? String(req.body.rejectionReason) : "";
     }
     if (isAdmin && req.body.featured !== undefined) patch.featured = Boolean(req.body.featured);
     // Sellers can never self-approve by sending status in the body (it is only read for admins above).
+
+    if (!Object.keys(patch).length) return res.status(400).json({ message: "Nothing to update" });
 
     patch.updatedAt = new Date();
     await productModel.update(product.id, patch);
@@ -278,6 +318,7 @@ export async function updateProduct(req, res, next) {
 // DELETE /api/products/:id — owner or admin.
 export async function deleteProduct(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid product id" });
     const product = await productModel.findById(req.params.id);
     if (!product) return res.status(404).json({ message: "Product not found" });
     if (product.sellerId !== req.user.id && req.user.role !== "admin") {

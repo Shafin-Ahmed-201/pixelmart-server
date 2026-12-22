@@ -9,17 +9,18 @@ export async function homeData(req, res, next) {
 
     // Featured: explicitly flagged products first, then newest approved (never empty).
     let featured = await db.collection("product")
-      .find({ status: "approved", featured: true }).sort({ createdAt: -1 }).limit(6).toArray();
+      .find({ status: "approved", featured: true }, { projection: productModel.LIST_PROJECTION })
+      .sort({ createdAt: -1 }).limit(6).toArray();
     if (featured.length < 6) {
       const extra = await db.collection("product")
-        .find({ status: "approved", featured: { $ne: true } })
+        .find({ status: "approved", featured: { $ne: true } }, { projection: productModel.LIST_PROJECTION })
         .sort({ createdAt: -1 }).limit(6 - featured.length).toArray();
       featured = featured.concat(extra);
     }
 
     const [trending, recent, creators, recentReviews] = await Promise.all([
-      db.collection("product").find({ status: "approved" }).sort({ totalSales: -1, createdAt: -1 }).limit(6).toArray(),
-      db.collection("product").find({ status: "approved" }).sort({ createdAt: -1 }).limit(6).toArray(),
+      db.collection("product").find({ status: "approved" }, { projection: productModel.LIST_PROJECTION }).sort({ totalSales: -1, createdAt: -1 }).limit(6).toArray(),
+      db.collection("product").find({ status: "approved" }, { projection: productModel.LIST_PROJECTION }).sort({ createdAt: -1 }).limit(6).toArray(),
       // Featured creators: sellers with the most approved product sales.
       db.collection("product").aggregate([
         { $match: { status: "approved" } },

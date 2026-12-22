@@ -62,9 +62,13 @@ app.use("/api/ai", aiRoutes);
 app.use("/api", (req, res) => res.status(404).json({ message: "API route not found" }));
 
 // Central error handler — keeps one place for consistent { message } responses.
+// In production the raw message is hidden so stack traces / internals never leak.
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(err.status || 500).json({ message: err.message || "Server error" });
+  const isProduction = process.env.NODE_ENV === "production";
+  res.status(err.status || 500).json({
+    message: isProduction ? "Server error" : err.message || "Server error",
+  });
 });
 
 connectDB()

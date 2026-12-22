@@ -1,4 +1,5 @@
 // orderController.js — buyers see their purchases, sellers see sales, admins see everything.
+import { ObjectId } from "mongodb";
 import * as orderModel from "../models/order.model.js";
 import { getDb } from "../config/db.js";
 
@@ -89,6 +90,7 @@ export async function updateOrder(req, res, next) {
 // GET /api/orders/:id — the buyer who owns it, or an admin.
 export async function getOrder(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid order id" });
     const order = await orderModel.findById(req.params.id);
     if (!order) return res.status(404).json({ message: "Order not found" });
     if (order.buyerId !== req.user.id && req.user.role !== "admin") {

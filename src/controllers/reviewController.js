@@ -1,4 +1,5 @@
 // reviewController.js — verified buyers review products they purchased (1 per product).
+import { ObjectId } from "mongodb";
 import * as reviewModel from "../models/review.model.js";
 import * as productModel from "../models/product.model.js";
 import { getDb } from "../config/db.js";
@@ -6,6 +7,7 @@ import { getDb } from "../config/db.js";
 // GET /api/reviews/product/:productId — public list with pagination.
 export async function listByProduct(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.productId)) return res.status(400).json({ message: "Invalid product id" });
     const { page, limit } = req.query;
     const result = await reviewModel.listByProduct(req.params.productId, page, limit);
     res.json(result);
@@ -16,7 +18,6 @@ export async function listByProduct(req, res, next) {
 
 // Attaches product name/thumbnail to reviews (string productId vs ObjectId _id).
 async function withProducts(reviews) {
-  const { ObjectId } = await import("mongodb");
   const ids = [...new Set(reviews.map((r) => r.productId))];
   const products = await getDb()
     .collection("product")
@@ -28,12 +29,18 @@ async function withProducts(reviews) {
 }
 
 // GET /api/reviews/mine — the logged-in user's own reviews (buyer dashboard).
+// Optional ?productId narrows the result to a single product (product detail
+// page checks "have I already reviewed this?").
 export async function listMine(req, res, next) {
   try {
-    const { page = 1, limit = 10 } = req.query;
+    const { page = 1, limit = 10, productId } = req.query;
     const pageSize = Math.min(Number(limit) || 10, 50);
     const currentPage = Math.max(Number(page) || 1, 1);
     const query = { buyerId: req.user.id };
+    if (productId !== undefined) {
+      if (!ObjectId.isValid(productId)) return res.status(400).json({ message: "Invalid product id" });
+      query.productId = productId;
+    }
     const [items, totalCount] = await Promise.all([
       getDb().collection("review").find(query).sort({ createdAt: -1 })
         .skip((currentPage - 1) * pageSize).limit(pageSize).toArray(),
@@ -108,9 +115,16 @@ export async function listSeller(req, res, next) {
 export async function createReview(req, res, next) {
   try {
     const { productId, rating, comment } = req.body;
-    if (!productId || !rating) return res.status(400).json({ message: "productId and rating are required" });
+    if (!productId || typeof productId !== "string" || !ObjectId.isValid(productId)) {
+      return res.status(400).json({ message: "A valid productId is required" });
+    }
     const stars = Number(rating);
-    if (stars < 1 || stars > 5) return res.status(400).json({ message: "Rating must be 1-5" });
+    if (!Number.isFinite(stars) || stars < 1 || stars > 5) {
+      return res.status(400).json({ message: "Rating must be 1-5" });
+    }
+    if (comment !== undefined && typeof comment !== "string") {
+      return res.status(400).json({ message: "comment must be a string" });
+    }
 
     const product = await productModel.findById(productId);
     if (!product || product.status !== "approved") return res.status(404).json({ message: "Product not found" });
@@ -130,7 +144,7 @@ export async function createReview(req, res, next) {
       productId,
       buyerId: req.user.id,
       rating: stars,
-      comment: comment || "",
+      comment: typeof comment === "string" ? comment : "",
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -146,6 +160,7 @@ export async function createReview(req, res, next) {
 // PATCH /api/reviews/:id — only the author may edit their own review.
 export async function updateReview(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid review id" });
     const review = await reviewModel.findById(req.params.id);
     if (!review) return res.status(404).json({ message: "Review not found" });
     if (review.buyerId !== req.user.id) return res.status(403).json({ message: "You can only edit your own review" });
@@ -153,10 +168,13 @@ export async function updateReview(req, res, next) {
     const patch = { updatedAt: new Date() };
     if (req.body.rating !== undefined) {
       const stars = Number(req.body.rating);
-      if (stars < 1 || stars > 5) return res.status(400).json({ message: "Rating must be 1-5" });
+      if (!Number.isFinite(stars) || stars < 1 || stars > 5) return res.status(400).json({ message: "Rating must be 1-5" });
       patch.rating = stars;
     }
-    if (req.body.comment !== undefined) patch.comment = req.body.comment;
+    if (req.body.comment !== undefined) {
+      if (typeof req.body.comment !== "string") return res.status(400).json({ message: "comment must be a string" });
+      patch.comment = req.body.comment;
+    }
 
     await reviewModel.update(review.id, patch);
     await productModel.recomputeRating(review.productId);
@@ -169,6 +187,7 @@ export async function updateReview(req, res, next) {
 // DELETE /api/reviews/:id — author, or admin with a moderation reason.
 export async function deleteReview(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid review id" });
     const review = await reviewModel.findById(req.params.id);
     if (!review) return res.status(404).json({ message: "Review not found" });
 

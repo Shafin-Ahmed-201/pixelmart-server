@@ -3,6 +3,7 @@ import * as userModel from "../models/user.model.js";
 import * as productModel from "../models/product.model.js";
 import { getDb } from "../config/db.js";
 import { ObjectId } from "mongodb";
+import { toSearchPattern } from "../utils/sanitize.js";
 
 // GET /api/users/me — profile straight from the verified session + DB.
 export async function getMe(req, res, next) {
@@ -20,12 +21,12 @@ export async function getMe(req, res, next) {
 export async function updateMe(req, res, next) {
   try {
     const patch = {};
-    if (req.body.name !== undefined) patch.name = req.body.name;
-    if (req.body.image !== undefined) patch.image = req.body.image;
-    if (req.body.bio !== undefined) patch.bio = req.body.bio;
-    if (req.body.phone !== undefined) patch.phone = req.body.phone;
-    if (req.body.area !== undefined) patch.area = req.body.area;
-    if (req.body.socialLinks !== undefined) patch.socialLinks = req.body.socialLinks;
+    const fields = ["name", "image", "bio", "phone", "area", "socialLinks"];
+    for (const key of fields) {
+      if (req.body[key] === undefined) continue;
+      if (typeof req.body[key] !== "string") return res.status(400).json({ message: `${key} must be a string` });
+      patch[key] = req.body[key];
+    }
 
     const updated = await userModel.updateProfile(req.user.id, patch);
     if (!updated) return res.status(400).json({ message: "Nothing to update" });
@@ -45,7 +46,7 @@ export async function getWishlist(req, res, next) {
     const objectIds = ids.map((id) => (ObjectId.isValid(id) ? new ObjectId(id) : null)).filter(Boolean);
     const items = await getDb()
       .collection("product")
-      .find({ _id: { $in: objectIds } })
+      .find({ _id: { $in: objectIds }, status: "approved" }, { projection: productModel.LIST_PROJECTION })
       .toArray();
     res.json({ products: items.map(productModel.toProductDTO) });
   } catch (err) {
@@ -81,8 +82,9 @@ export async function listUsers(req, res, next) {
     const { page = 1, limit = 10, search = "" } = req.query;
     const pageSize = Math.min(Number(limit) || 10, 50);
     const currentPage = Math.max(Number(page) || 1, 1);
-    const query = search
-      ? { $or: [{ name: { $regex: search, $options: "i" } }, { email: { $regex: search, $options: "i" } }] }
+    const term = toSearchPattern(search);
+    const query = term
+      ? { $or: [{ name: { $regex: term, $options: "i" } }, { email: { $regex: term, $options: "i" } }] }
       : {};
 
     const [items, totalCount] = await Promise.all([
@@ -115,6 +117,7 @@ export async function updateUser(req, res, next) {
     if (req.params.id === req.user.id) {
       return res.status(400).json({ message: "You cannot change your own role or status" });
     }
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid user id" });
     const target = await userModel.findById(req.params.id);
     if (!target) return res.status(404).json({ message: "User not found" });
 
@@ -152,6 +155,7 @@ export async function deleteUser(req, res, next) {
     if (req.params.id === req.user.id) {
       return res.status(400).json({ message: "You cannot delete your own account here" });
     }
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid user id" });
     const target = await userModel.findById(req.params.id);
     if (!target) return res.status(404).json({ message: "User not found" });
     if (target.role === "admin" && (await countActiveAdmins(target.id)) === 0) {

@@ -1,15 +1,13 @@
 // paymentController.js — Stripe Checkout creation + backend-side verification.
 // Golden rule: prices/discounts are always looked up in MongoDB, never trusted from the client,
 // and an order only becomes `paid` after Stripe itself confirms the session.
-import Stripe from "stripe";
 import { ObjectId } from "mongodb";
 import { getDb } from "../config/db.js";
+import { stripe } from "../config/stripe.js";
 import * as productModel from "../models/product.model.js";
 import * as orderModel from "../models/order.model.js";
 import * as paymentModel from "../models/payment.model.js";
 import { checkCoupon } from "./couponController.js";
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
 
@@ -26,12 +24,17 @@ export async function createCheckoutSession(req, res, next) {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: "items are required" });
     }
+    if (items.length > 100) return res.status(400).json({ message: "Too many items in one order" });
 
     // Merge duplicate ids so a product can't be purchased twice in one session.
+    // Quantity is clamped to a sane range — the client never controls the price anyway.
     const quantities = {};
     for (const item of items) {
-      if (!item?.productId) return res.status(400).json({ message: "Each item needs a productId" });
-      quantities[item.productId] = (quantities[item.productId] || 0) + Math.max(Number(item.quantity) || 1, 1);
+      if (!item?.productId || typeof item.productId !== "string") {
+        return res.status(400).json({ message: "Each item needs a productId" });
+      }
+      const quantity = Math.min(Math.max(Math.trunc(Number(item.quantity)) || 1, 1), 10);
+      quantities[item.productId] = (quantities[item.productId] || 0) + quantity;
     }
     const productIds = Object.keys(quantities);
 

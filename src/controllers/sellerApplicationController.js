@@ -1,4 +1,5 @@
 // sellerApplicationController.js — pending → approved (auto role seller) / rejected.
+import { ObjectId } from "mongodb";
 import * as appModel from "../models/sellerApplication.model.js";
 import { getDb } from "../config/db.js";
 
@@ -6,8 +7,11 @@ import { getDb } from "../config/db.js";
 export async function apply(req, res, next) {
   try {
     const { storeName, storeDescription, website } = req.body;
-    if (!storeName || !storeDescription) {
+    if (typeof storeName !== "string" || typeof storeDescription !== "string" || !storeName.trim() || !storeDescription.trim()) {
       return res.status(400).json({ message: "storeName and storeDescription are required" });
+    }
+    if (website !== undefined && typeof website !== "string") {
+      return res.status(400).json({ message: "website must be a string" });
     }
     // One live application per user keeps the flow simple to reason about.
     const existing = await appModel.findByApplicant(req.user.id);
@@ -61,6 +65,7 @@ export async function listAll(req, res, next) {
 // PATCH /api/seller-applications/:id — admin approves (role → seller) or rejects (reason required).
 export async function decide(req, res, next) {
   try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid application id" });
     const application = await appModel.findById(req.params.id);
     if (!application) return res.status(404).json({ message: "Application not found" });
 
@@ -68,20 +73,20 @@ export async function decide(req, res, next) {
     if (!["approved", "rejected"].includes(status)) {
       return res.status(400).json({ message: "status must be approved or rejected" });
     }
-    if (status === "rejected" && !rejectionReason) {
+    if (status === "rejected" && (typeof rejectionReason !== "string" || !rejectionReason.trim())) {
       return res.status(400).json({ message: "A rejection reason is required" });
     }
 
+    const reason = status === "rejected" ? rejectionReason.trim() : "";
     await appModel.update(application.id, {
       status,
-      rejectionReason: status === "rejected" ? rejectionReason : "",
+      rejectionReason: reason,
       updatedAt: new Date(),
       reviewedAt: new Date(),
     });
 
     // Approval automatically promotes the account to seller (role change happens server-side only).
     if (status === "approved") {
-      const { ObjectId } = await import("mongodb");
       if (ObjectId.isValid(application.userId)) {
         await getDb().collection("user").updateOne(
           { _id: new ObjectId(application.userId) },
@@ -90,7 +95,7 @@ export async function decide(req, res, next) {
       }
     }
 
-    res.json({ application: appModel.toDTO({ ...application, status, rejectionReason: status === "rejected" ? rejectionReason : "" }) });
+    res.json({ application: appModel.toDTO({ ...application, status, rejectionReason: reason }) });
   } catch (err) {
     next(err);
   }

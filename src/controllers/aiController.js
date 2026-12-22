@@ -8,7 +8,7 @@ const MODEL = process.env.GEMINI_AI_MODEL || "gemma-4-26b-a4b-it";
 // Flow: fetch a lightweight list of approved products → ask the AI which fit → return those ids.
 export async function recommend(req, res, next) {
   try {
-    const query = String(req.body.query || "").trim();
+    const query = String(req.body.query || "").trim().slice(0, 500);
     if (!query) return res.status(400).json({ message: "query is required" });
     if (!process.env.GEMINI_API_KEY) return res.status(500).json({ message: "AI is not configured" });
 

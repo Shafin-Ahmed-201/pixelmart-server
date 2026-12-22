@@ -6,7 +6,8 @@ const orders = () => getDb().collection("order");
 
 export function toOrderDTO(doc) {
   if (!doc) return null;
-  const { _id, ...rest } = doc;
+  // stripeSessionId stays server-side (used to look orders up during verification).
+  const { _id, stripeSessionId, ...rest } = doc;
   return { ...rest, id: String(_id) };
 }
 

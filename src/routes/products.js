@@ -1,7 +1,7 @@
 // routes/products.js — public catalog + seller product management.
 import { Router } from "express";
 import * as c from "../controllers/productController.js";
-import { verifyToken, verifyAdmin, attachUser } from "../middleware/auth.js";
+import { verifyToken, verifySeller, verifyAdmin, attachUser } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -16,7 +16,7 @@ router.get("/creators", c.listCreators);
 // attachUser: public route that still knows who you are (owner/admin can view pending).
 router.get("/:id", attachUser, c.getProduct);
 
-router.post("/", verifyToken, c.createProduct);
+router.post("/", verifyToken, verifySeller, c.createProduct); // only sellers (or admins) may publish
 router.patch("/:id", verifyToken, c.updateProduct);
 router.delete("/:id", verifyToken, c.deleteProduct);
 
